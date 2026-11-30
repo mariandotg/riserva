@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	"github.com/mariandotg/riserva/internal/cache"
 	"github.com/mariandotg/riserva/internal/mcp"
 	"github.com/mariandotg/riserva/internal/provider"
 	"github.com/mariandotg/riserva/internal/quota"
@@ -21,21 +23,25 @@ func defaultProviders() []quota.Provider {
 
 func run(args []string, stdout, stderr io.Writer, load func() []quota.Provider) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: riserva status [--json] | riserva mcp")
+		fmt.Fprintln(stderr, "usage: riserva status [--json] [--live] | riserva fetch | riserva line | riserva mcp")
 		return 2
 	}
 	switch args[0] {
 	case "status":
 		asJSON := false
+		live := false
 		for _, arg := range args[1:] {
-			if arg == "--json" {
+			switch arg {
+			case "--json":
 				asJSON = true
-				continue
+			case "--live":
+				live = true
+			default:
+				fmt.Fprintln(stderr, "usage: riserva status [--json] [--live]")
+				return 2
 			}
-			fmt.Fprintln(stderr, "usage: riserva status [--json]")
-			return 2
 		}
-		snap := quota.Collect(context.Background(), quota.FetchTimeout, load())
+		snap := cache.Load(context.Background(), live, load)
 		if asJSON {
 			raw, err := snap.JSON()
 			if err != nil {
@@ -46,6 +52,24 @@ func run(args []string, stdout, stderr io.Writer, load func() []quota.Provider) 
 			return 0
 		}
 		_, _ = io.WriteString(stdout, snap.Text())
+		return 0
+	case "fetch":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: riserva fetch")
+			return 2
+		}
+		snap := quota.Collect(context.Background(), quota.FetchTimeout, load())
+		if err := cache.Write(snap); err != nil {
+			fmt.Fprintf(stderr, "fetch: %v\n", err)
+			return 1
+		}
+		return 0
+	case "line":
+		if len(args) != 1 {
+			fmt.Fprintln(stderr, "usage: riserva line")
+			return 2
+		}
+		_, _ = io.WriteString(stdout, cache.Show(time.Now()))
 		return 0
 	case "mcp":
 		if len(args) != 1 {
@@ -58,7 +82,7 @@ func run(args []string, stdout, stderr io.Writer, load func() []quota.Provider) 
 		}
 		return 0
 	default:
-		fmt.Fprintln(stderr, "usage: riserva status [--json] | riserva mcp")
+		fmt.Fprintln(stderr, "usage: riserva status [--json] [--live] | riserva fetch | riserva line | riserva mcp")
 		return 2
 	}
 }
