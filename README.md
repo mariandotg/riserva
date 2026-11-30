@@ -15,12 +15,44 @@ Go 1.26. The module path is `github.com/mariandotg/riserva`. Code lives in `cmd/
 ## Usage
 
 ```sh
-riserva status
-riserva status --json
+riserva status [--json] [--live]
+riserva fetch
+riserva line
 riserva mcp
 ```
 
-`status` prints one line per provider and exits 0 even when a provider has no data. `--json` prints the document below. `mcp` speaks MCP over stdin and stdout and exposes one tool, `get_quota`, which returns the same JSON. A provider that does not answer within 5 seconds is `unknown` with reason `timeout`; the others are not held past their own timeout.
+`status` prints one line per provider and exits 0 even when a provider has no data. `--json` prints the document below. `--live` queries providers even when the cache is fresh. `fetch` writes that document to the cache. `line` prints one short line from the cache only. `mcp` speaks MCP over stdin and stdout and exposes one tool, `get_quota`, which returns the same JSON. A provider that does not answer within 5 seconds is `unknown` with reason `timeout`; the others are not held past their own timeout.
+
+## Cache
+
+`fetch` writes the JSON document to `$XDG_CACHE_HOME/riserva/status.json`, or `~/.cache/riserva/status.json` when `XDG_CACHE_HOME` is unset. The directory is `0700` and the file is `0600`. The write is a temp file in that directory followed by rename, so a reader sees the previous file or the new one. `fetch` exits 0 when a provider is `unknown`. It exits non-zero only when the cache cannot be written. It does not print the report.
+
+`line` reads that file only. It does not use the network or credentials. It prints the fullest window of each provider (highest `used_percent`) and a relative reset, for example `claude 5% ↻4h · codex 82% ↻1h · cursor 45% ↻1h`. An unknown provider is `?`. A missing `resets_at`, or one already in the past, is omitted. The duration is floored to one unit (`2d`, `4h`, `30m`, `45s`). When the oldest `fetched_at` is older than 15 minutes, or a provider has no `fetched_at`, the line ends with `(stale)`. A missing or unreadable cache prints `riserva: no data`. `line` exits 0 in those cases.
+
+`status` and `get_quota` use the cache when it is fresh and at least one provider is `ok`. A snapshot with zero `ok` providers is queried live; `line` still prints it. `status --live` and `get_quota` with `{"live": true}` query the providers and do not write the cache.
+
+## Status line
+
+Claude Code reads `statusLine` from `~/.claude/settings.json`:
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "riserva line"
+  }
+}
+```
+
+`riserva` has to be on `PATH`, or `command` has to be the absolute path of the binary.
+
+To refresh the cache every 5 minutes, copy `contrib/launchd/com.riserva.fetch.plist` to `~/Library/LaunchAgents/`, replace `/path/to/riserva` with the binary, then:
+
+```sh
+launchctl bootstrap gui/$UID ~/Library/LaunchAgents/com.riserva.fetch.plist
+```
+
+`StartInterval` is 300 seconds. The job also runs when it is bootstrapped (`RunAtLoad`). Stop it with `launchctl bootout gui/$UID ~/Library/LaunchAgents/com.riserva.fetch.plist`. `fetch` (launchd) and `line` (the shell) must resolve the same cache path; check with `riserva fetch` then `riserva line`.
 
 ## JSON
 
